@@ -49,6 +49,45 @@ For headless checks:
 python examples/run_demo.py --no-plot
 ```
 
+## Run the Five-Scenario Experiment
+
+The minimal repository also includes the five self-contained scenarios used by
+the paper draft:
+
+```bash
+python scripts/run_experiments.py --no-plots
+```
+
+This writes:
+
+```text
+outputs/experiments/main_metrics.csv
+outputs/experiments/summary.csv
+outputs/experiments/<scenario>/reference.csv
+outputs/experiments/<scenario>/<controller>_seed_XX.csv
+outputs/experiments/<scenario>/<controller>_seed_XX.png
+```
+
+Useful variants:
+
+```bash
+# Three deterministic seeds, proposed controller only.
+python scripts/run_experiments.py --seeds 0,1,2 --no-plots
+
+# Add two ablations.
+python scripts/run_experiments.py --controller proposed --controller no_delay --controller terminal_only --no-plots
+
+# Run one scenario with plots.
+python scripts/run_experiments.py --scenario parallel_parking
+
+# Use stricter paper-style terminal tolerances.
+python scripts/run_experiments.py --final-position-error 0.10 --final-yaw-error 0.12 --no-plots
+```
+
+The default batch script uses `0.25 m` and `0.20 rad` terminal tolerances as a
+smoke-test setting for this standalone minimal implementation. All raw final
+errors are still written to `summary.csv` and `main_metrics.csv`.
+
 ## Algorithm Summary
 
 ### 1. Gear Inference and Cusp Splitting
@@ -163,7 +202,10 @@ J = stage position/yaw/speed tracking
 time_preview_nmpc/reference.py  # cusp segmentation, spline fitting, retiming
 time_preview_nmpc/plant.py      # delayed Ackermann plant
 time_preview_nmpc/nmpc.py       # fixed-step delay time-preview NMPC
+time_preview_nmpc/scenarios.py  # five reproducible path-tracking scenarios
+time_preview_nmpc/evaluation.py # closed-loop runner, metrics, plots
 examples/run_demo.py            # minimal closed-loop reproduction
+scripts/run_experiments.py      # five-scenario batch experiment
 ```
 
 ## Notes
@@ -173,4 +215,3 @@ examples/run_demo.py            # minimal closed-loop reproduction
 - The demo path is generated from simple constant-curvature primitives to make
   the example self-contained.
 - `casadi` and IPOPT are required for the NMPC solve.
-

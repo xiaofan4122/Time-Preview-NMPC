@@ -40,6 +40,8 @@ class NMPCConfig:
     segment_switch_position_error: float = 0.06
     segment_switch_yaw_error: float = 0.18
     segment_switch_speed: float = 0.03
+    segment_stop_radius: float = 0.35
+    segment_switch_overshoot_speed: float = 0.35
 
 
 @dataclass(frozen=True)
@@ -245,18 +247,45 @@ class TimePreviewNMPC:
 
     def _maybe_switch_segment(self, reference: ReferenceTrajectory, pose: np.ndarray, speed: float) -> None:
         last_segment = int(np.max(reference.segment))
-        if self.active_segment >= last_segment:
-            return
-        end = reference.sample_index(reference.segment_end_index(self.active_segment))
-        pos_err = float(np.hypot(end.x - pose[0], end.y - pose[1]))
-        yaw_err = abs(wrap_angle_scalar(end.yaw - pose[2]))
-        if (
-            pos_err <= self.cfg.segment_switch_position_error
-            and yaw_err <= self.cfg.segment_switch_yaw_error
-            and abs(speed) <= self.cfg.segment_switch_speed
-        ):
-            self.active_segment += 1
-            self.last_nearest_idx = reference.segment_start_index(self.active_segment)
+        while self.active_segment < last_segment:
+            end_idx = reference.segment_end_index(self.active_segment)
+            end = reference.sample_index(end_idx)
+            pos_err = float(np.hypot(end.x - pose[0], end.y - pose[1]))
+            yaw_err = abs(wrap_angle_scalar(end.yaw - pose[2]))
+            speed_err = abs(float(speed))
+            exact_switch = (
+                pos_err <= self.cfg.segment_switch_position_error
+                and yaw_err <= self.cfg.segment_switch_yaw_error
+                and speed_err <= self.cfg.segment_switch_speed
+            )
+            overshoot_switch = (
+                self._segment_end_overrun(reference, self.active_segment, pose) >= self.cfg.segment_switch_position_error
+                and pos_err <= self.cfg.segment_stop_radius
+                and yaw_err <= self.cfg.segment_switch_yaw_error
+                and speed_err <= self.cfg.segment_switch_overshoot_speed
+            )
+            near_end_switch = (
+                self._last_progress_near_segment_end(reference, self.active_segment)
+                and pos_err <= self.cfg.segment_stop_radius
+                and yaw_err <= self.cfg.segment_switch_yaw_error
+                and speed_err <= self.cfg.segment_switch_overshoot_speed
+            )
+            future_segment = self._near_future_segment(reference, pose)
+            future_segment_switch = (
+                future_segment is not None
+                and future_segment == self.active_segment + 1
+                and pos_err <= self.cfg.segment_stop_radius
+                and yaw_err <= self.cfg.segment_switch_yaw_error
+                and speed_err <= self.cfg.segment_switch_overshoot_speed
+            )
+            if exact_switch or overshoot_switch or near_end_switch:
+                self.active_segment += 1
+                self.last_nearest_idx = reference.segment_start_index(self.active_segment)
+                continue
+            if future_segment_switch:
+                self.active_segment += 1
+                self.last_nearest_idx = reference.segment_start_index(self.active_segment)
+            break
 
     def _nearest_progress_index(self, reference: ReferenceTrajectory, x: float, y: float) -> int:
         start_seg = reference.segment_start_index(self.active_segment)
@@ -269,6 +298,45 @@ class TimePreviewNMPC:
         idx = int(np.clip(idx, start_seg, end_seg - 1))
         self.last_nearest_idx = idx
         return idx
+
+    def _near_future_segment(self, reference: ReferenceTrajectory, pose: np.ndarray) -> int | None:
+        future_start = reference.segment_end_index(self.active_segment) + 1
+        if future_start >= len(reference.time):
+            return None
+        future_end = min(len(reference.time), future_start + max(self.cfg.nearest_forward, self.cfg.nearest_backtrack + 1))
+        dist = (reference.x[future_start:future_end] - pose[0]) ** 2 + (reference.y[future_start:future_end] - pose[1]) ** 2
+        if dist.size == 0:
+            return None
+        local_idx = int(np.argmin(dist))
+        if float(np.sqrt(dist[local_idx])) > self.cfg.segment_stop_radius:
+            return None
+        segment = int(reference.segment[future_start + local_idx])
+        if segment <= self.active_segment:
+            return None
+        return segment
+
+    def _last_progress_near_segment_end(self, reference: ReferenceTrajectory, segment_id: int) -> bool:
+        start_idx = reference.segment_start_index(segment_id)
+        end_idx = reference.segment_end_index(segment_id)
+        window = max(2, int(self.cfg.nearest_backtrack))
+        return start_idx <= self.last_nearest_idx and self.last_nearest_idx >= end_idx - window
+
+    def _segment_end_overrun(self, reference: ReferenceTrajectory, segment_id: int, pose: np.ndarray) -> float:
+        end_idx = reference.segment_end_index(segment_id)
+        start_idx = reference.segment_start_index(segment_id)
+        prev_idx = max(start_idx, end_idx - 1)
+        tangent = np.array(
+            [
+                reference.x[end_idx] - reference.x[prev_idx],
+                reference.y[end_idx] - reference.y[prev_idx],
+            ],
+            dtype=float,
+        )
+        norm = float(np.linalg.norm(tangent))
+        if norm < 1e-9:
+            return -np.inf
+        offset = np.array([pose[0] - reference.x[end_idx], pose[1] - reference.y[end_idx]], dtype=float)
+        return float(np.dot(offset, tangent / norm))
 
 
 def _yaw_near(yaw: float, anchor: float) -> float:
