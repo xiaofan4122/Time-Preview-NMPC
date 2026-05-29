@@ -1,0 +1,18 @@
+[build-system]
+requires = ["setuptools>=64", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "time-preview-nmpc"
+version = "0.1.0"
+description = "Minimal segmented reference generation and delay-aware time-preview NMPC for Ackermann cusp paths."
+requires-python = ">=3.9"
+dependencies = [
+    "numpy>=1.23",
+    "scipy>=1.9",
+    "casadi>=3.6",
+]
+
+[tool.setuptools.packages.find]
+include = ["time_preview_nmpc*"]
+
